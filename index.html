@@ -143,9 +143,9 @@
     var rows = m.items.map(function (i) {
       return '<tr><td>' + esc(String(i.date).slice(5).replace('-', '.')) + '</td><td>' + esc(i.education) + '</td><td><span class="chip ' + STATUS_CLASS[i.status] + '">' + esc(i.status) + '</span></td></tr>';
     }).join('');
-    app.innerHTML = head() + '<h2 class="mine-title">' + esc(person.name) + '님의 ' + month + '월 출결</h2><div class="mine-sum">' + sum + '</div>' +
+    app.innerHTML = head() + '<h2 class="mine-title">' + esc(person.name) + '님의 ' + month + '월 ' + esc(m.education || D.education) + ' 출결</h2><div class="mine-sum">' + sum + '</div>' +
       (rows ? '<table class="mine"><thead><tr><th>날짜</th><th>교육</th><th>상태</th></tr></thead><tbody>' + rows + '</tbody></table>' : '<div class="msg">이번 달 기록이 없습니다.</div>') +
-      '<div class="sub">출석을 받는 중인 교육은 마감 전까지 "미확인"으로 보일 수 있습니다.</div>';
+      '<div class="sub">출석을 받는 중인 회차는 마감 전까지 "미확인"으로 보일 수 있습니다.</div>';
   }
 
   function showWalkIn() {
