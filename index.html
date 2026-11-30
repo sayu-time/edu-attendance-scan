@@ -15,6 +15,17 @@
   input, textarea, select { font: inherit; width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid #cfd4dc; border-radius: 10px; margin: 6px 0; }
   .msg { padding: 24px 8px; text-align: center; font-size: 18px; }
   .msg.late { color: #9a3412; }
+  .mine-title { font-size: 17px; margin: 8px 0; }
+  .mine-sum { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .mine { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; margin-bottom: 12px; }
+  .mine th, .mine td { text-align: left; padding: 10px; border-bottom: 1px solid #e3e6ea; font-size: 15px; }
+  .mine th { font-size: 13px; color: #666; font-weight: 500; }
+  .chip { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 14px; white-space: nowrap; }
+  .chip.ok { background: #e5f4ec; color: #0f6b45; }
+  .chip.late { background: #ffedd5; color: #9a3412; }
+  .chip.abs { background: #fdeceb; color: #a8231a; }
+  .chip.exc { background: #fdf1d8; color: #8a5a06; }
+  .chip.pen { background: #eceef1; color: #4b5563; }
   .msg small { display: block; margin-top: 8px; font-size: 14px; color: #666; }
   .back { background: none; border: 0; color: #666; padding: 4px 0; }
 </style>
@@ -91,11 +102,50 @@
     document.getElementById('ok').onclick = function () {
       this.disabled = true;
       post({ action: 'attend', token: TOKEN, personId: picked.id }).then(function (r) {
-        if (r.ok) app.innerHTML = head() + doneMsg(picked.name, r);
+        if (r.ok) { app.innerHTML = head() + doneMsg(picked.name, r); addMineButton(picked, r); }
         else if (r.reason === 'closed') app.innerHTML = head() + '<div class="msg">출석이 마감되었습니다.</div>';
         else app.innerHTML = head() + '<div class="msg">처리하지 못했습니다. 운영진에게 알려 주세요.</div>';
       }).catch(function () { app.innerHTML = head() + '<div class="msg">연결이 불안정합니다. 잠시 후 다시 시도해 주세요.</div><button class="primary" onclick="showRegions()">처음으로</button>'; });
     };
+  }
+
+
+  /* ---------- 이번 달 내 출결 ---------- */
+  var STATUS_CLASS = { '출석': 'ok', '지각': 'late', '결석': 'abs', '사유결석': 'exc', '미확인': 'pen' };
+  function receiptKey(id) { return 'att-rcpt:' + TOKEN + ':' + id; }
+  // 방금 출석한 기기에만 확인증이 생긴다. 이 확인증이 있어야 본인 기록을 볼 수 있다.
+  function receiptOf(id, r) {
+    try {
+      if (r && r.receipt) { localStorage.setItem(receiptKey(id), r.receipt); return r.receipt; }
+      return localStorage.getItem(receiptKey(id)) || '';
+    } catch (e) { return (r && r.receipt) || ''; }
+  }
+  function addMineButton(person, r) {
+    var receipt = receiptOf(person.id, r);
+    if (!receipt) return;
+    var b = document.createElement('button');
+    b.className = 'primary';
+    b.textContent = '이번 달 내 출결 보기';
+    b.onclick = function () {
+      b.disabled = true;
+      b.textContent = '불러오는 중…';
+      post({ action: 'mine', token: TOKEN, personId: person.id, receipt: receipt }).then(function (m) {
+        if (!m.ok) { b.textContent = '불러오지 못했습니다'; return; }
+        showMine(person, m);
+      }).catch(function () { b.disabled = false; b.textContent = '이번 달 내 출결 보기'; alert('연결이 불안정합니다. 다시 눌러 주세요.'); });
+    };
+    app.appendChild(b);
+  }
+  function showMine(person, m) {
+    var c = m.counts;
+    var month = Number(String(m.month).slice(5, 7));
+    var sum = ['출석', '지각', '결석', '사유결석'].map(function (k) { return '<span class="chip ' + STATUS_CLASS[k] + '">' + k + ' ' + c[k] + '</span>'; }).join(' ');
+    var rows = m.items.map(function (i) {
+      return '<tr><td>' + esc(String(i.date).slice(5).replace('-', '.')) + '</td><td>' + esc(i.education) + '</td><td><span class="chip ' + STATUS_CLASS[i.status] + '">' + esc(i.status) + '</span></td></tr>';
+    }).join('');
+    app.innerHTML = head() + '<h2 class="mine-title">' + esc(person.name) + '님의 ' + month + '월 출결</h2><div class="mine-sum">' + sum + '</div>' +
+      (rows ? '<table class="mine"><thead><tr><th>날짜</th><th>교육</th><th>상태</th></tr></thead><tbody>' + rows + '</tbody></table>' : '<div class="msg">이번 달 기록이 없습니다.</div>') +
+      '<div class="sub">출석을 받는 중인 교육은 마감 전까지 "미확인"으로 보일 수 있습니다.</div>';
   }
 
   function showWalkIn() {

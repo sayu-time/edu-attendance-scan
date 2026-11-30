@@ -191,7 +191,7 @@
       acts += `<button class="btn btn--danger" data-act="del-session" type="button"${S.view ? '' : ' disabled'}>회차 삭제</button>`;
     }
     acts += `<button class="btn" data-act="csv" type="button"${S.view ? '' : ' disabled'}>CSV 내려받기</button>`;
-    return `<div class="toolbar"><div class="pick"><label for="session">회차</label><select id="session">${opts}</select></div><div class="tools"><span class="state-tag">${esc(state)}</span><span class="state-tag">${esc(cur && cur.lateAfter ? '정시 ' + cur.lateAfter : '지각 기준 없음')}</span>${acts}</div></div>`;
+    return `<div class="toolbar"><div class="pick"><label for="session">회차</label><select id="session">${opts}</select></div><div class="tools"><span class="state-tag">${esc(state)}</span><span class="state-tag">${esc(cur && cur.lateAfter ? '정시 ' + cur.lateAfter : '지각 기준 없음')}</span>${cur && cur.reasonLateAfter && cur.reasonLateAfter !== cur.lateAfter ? `<span class="state-tag">${esc('사유 정시 ' + cur.reasonLateAfter)}</span>` : ''}${acts}</div></div>`;
   }
 
   function renderBody() {
@@ -320,6 +320,7 @@
         <div><label for="n-edu">교육</label><br><select id="n-edu" style="width:100%">${opts}</select></div>
         <div><label for="n-date">날짜</label><br><input type="date" id="n-date" value="${today}" style="width:100%"></div>
         <div><label for="n-late">정시 도착 시간 (선택)</label><br><input type="time" id="n-late" style="width:100%"><br><span class="sub">이 시간을 넘겨서 찍으면 지각으로 기록됩니다. 비워 두면 지각 없이 모두 출석입니다.</span></div>
+        <div><label for="n-reason-late">사유 제출 정시 시간 (선택)</label><br><input type="time" id="n-reason-late" style="width:100%"><br><span class="sub">사유를 이 시간이 지난 뒤에 제출하면 지각으로 처리합니다. 비워 두면 위 정시 도착 시간과 같습니다.</span></div>
         <div class="notice notice--error" id="n-err" hidden role="alert"></div></div>
         <div class="dlg-foot"><button class="btn" data-act="dlg-close" type="button">취소</button><button class="btn btn--primary" data-act="dlg-create" type="button">만들기</button></div>`);
     });
@@ -693,7 +694,7 @@
     if (act === 'dlg-create') {
       const err = document.getElementById('n-err');
       btn.disabled = true;
-      api('createSession', { education: document.getElementById('n-edu').value, date: document.getElementById('n-date').value, lateAfter: document.getElementById('n-late').value }).then((r) => {
+      api('createSession', { education: document.getElementById('n-edu').value, date: document.getElementById('n-date').value, lateAfter: document.getElementById('n-late').value, reasonLateAfter: document.getElementById('n-reason-late').value }).then((r) => {
         if (!r.ok) { btn.disabled = false; err.hidden = false; err.textContent = msg(r.reason); return; }
         closeDialog();
         api('sessions').then((s) => { if (s.ok) S.sessions = s.sessions; S.sessionId = r.id; loadView(); });
