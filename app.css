@@ -219,3 +219,34 @@ dialog h2 { font-size: var(--fs-4); margin-bottom: var(--s-3); }
   .skeleton { animation: none; }
   .btn, input, select { transition: none; }
 }
+
+/* 캘린더 보기 */
+.cal { padding: var(--s-3); }
+.cal-head, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; }
+.cal-head div { padding: var(--s-2); font-size: var(--fs-1); color: var(--ink-3); text-align: center; }
+.cal-grid { background: var(--line); border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
+.cal-cell { background: var(--panel); min-height: 96px; padding: var(--s-2); display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
+.cal-cell--blank { background: var(--panel-2); }
+.cal-date { font-size: var(--fs-2); color: var(--ink-3); }
+.cal-wd { display: none; }
+.cal-cell.is-today .cal-date { color: var(--accent); font-weight: 600; }
+.cal-item { display: flex; flex-direction: column; gap: var(--s-1); width: 100%; text-align: left; padding: var(--s-2); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel-2); font: inherit; cursor: pointer; }
+.cal-item:hover { border-color: var(--ink-3); }
+.cal-edu { font-size: var(--fs-2); font-weight: 600; overflow-wrap: anywhere; }
+.cal-tag { display: block; font-size: var(--fs-1); font-weight: 500; color: var(--ink-3); }
+.cal-tag--live { color: var(--ok-ink); }
+.cal-nums { display: grid; grid-template-columns: 1fr; gap: 2px; font-size: var(--fs-1); }
+.cal-num { display: flex; justify-content: space-between; gap: var(--s-1); }
+.cal-num span { color: var(--ink-3); }
+.cal-num--ok b { color: var(--ok-ink); }
+.cal-num--late b { color: var(--late-ink); }
+.cal-num--absent b { color: var(--absent-ink); }
+.cal-num--excused b { color: var(--excused-ink); }
+@media (max-width: 720px) {
+  .cal-head { display: none; }
+  .cal-grid { grid-template-columns: 1fr; }
+  .cal-cell--blank, .cal-cell:not(.has-items):not(.is-today) { display: none; }
+  .cal-cell { min-height: 0; }
+  .cal-wd { display: inline; }
+  .seg-btn { padding: 0 var(--s-2); white-space: nowrap; }
+}

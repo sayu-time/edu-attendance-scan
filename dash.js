@@ -41,8 +41,9 @@
     editing: '',
     filter: params.get('f') || '전체',
     sort: params.get('o') || '명단순',
-    mode: ['period', 'education'].indexOf(params.get('m')) !== -1 ? params.get('m') : 'session',
+    mode: ['period', 'education', 'calendar'].indexOf(params.get('m')) !== -1 ? params.get('m') : 'session',
     edu: { status: 'idle', data: null, error: '' },
+    cal: { month: '', status: 'idle', data: null, error: '' },
     thumbs: (() => { try { return localStorage.getItem('att-thumbs') !== '0'; } catch (err) { return true; } })(),
     period: { status: 'idle', data: null, error: '' },
     pf: { education: '', from: '', to: '', kind: '지각+결석', cmp: '이상', n: 1, order: '횟수순' },
@@ -106,7 +107,8 @@
   }
 
   function tryLogin() {
-    return api('login').then((r) => {
+    // 로그인, 회차 목록, 첫 회차 화면을 한 번에 받는다(요청이 적을수록 빠르다).
+    return api('boot', { sessionId: S.sessionId, withView: S.mode === 'session' }).then((r) => {
       if (!r.ok) { S.code = ''; sessionStorage.removeItem('att-code'); renderLogin(msg(r.reason)); return; }
       if (MODE === 'admin' && r.role !== 'admin') { S.code = ''; renderLogin('교육부 코드가 아닙니다.'); return; }
       if (MODE === 'leader' && r.role !== 'leader') { S.code = ''; renderLogin('지역장 코드를 입력해 주세요.'); return; }
@@ -114,8 +116,27 @@
       S.role = r.role;
       S.region = r.region;
       renderWho();
-      init();
+      afterBoot(r);
     });
+  }
+
+  function afterBoot(r) {
+    S.sessions = r.sessions;
+    if (!S.sessions.length) { S.status = 'ready'; S.view = null; renderDash(); return; }
+    if (r.sessionId) S.sessionId = r.sessionId;
+    else if (!S.sessions.some((s) => s.id === S.sessionId)) S.sessionId = S.sessions[0].id;
+    if (S.mode === 'education' && MODE !== 'admin') S.mode = 'session';
+    if (S.mode === 'period') { S.status = 'ready'; renderDash(); runPeriod(); return; }
+    if (S.mode === 'education') { S.status = 'ready'; renderDash(); loadEducations(); return; }
+    if (S.mode === 'calendar') { S.status = 'ready'; renderDash(); loadCalendar(); return; }
+    if (r.view) {
+      if (!r.view.ok) { S.status = 'error'; S.error = msg(r.view.reason); }
+      else { S.status = 'ready'; S.view = r.view; S.error = ''; }
+      setUrl();
+      renderDash();
+      return;
+    }
+    loadView();
   }
 
   function renderWho() {
@@ -135,6 +156,7 @@
       if (S.mode === 'education' && MODE !== 'admin') S.mode = 'session';
       if (S.mode === 'period') { S.status = 'ready'; renderDash(); runPeriod(); return; }
       if (S.mode === 'education') { S.status = 'ready'; renderDash(); loadEducations(); return; }
+      if (S.mode === 'calendar') { S.status = 'ready'; renderDash(); loadCalendar(); return; }
       loadView();
     });
   }
@@ -160,6 +182,7 @@
     if (!S.role) return;
     if (S.mode === 'period') { renderPeriodScreen(); return; }
     if (S.mode === 'education') { renderEducationScreen(); return; }
+    if (S.mode === 'calendar') { renderCalendarScreen(); return; }
     let body = '';
     if (S.status === 'error') {
       body = `<div class="panel"><div class="empty"><p>${esc(S.error)}</p><button class="btn" data-act="retry" type="button">다시 시도</button></div></div>`;
@@ -681,6 +704,11 @@
     if (act === 'reason-photo') { const li = btn.closest('li'); showPhoto(li.getAttribute('data-rid'), li.getAttribute('data-name')); return; }
     if (act === 'reason-approve') { decideReason(btn, 'approve'); return; }
     if (act === 'reason-reject') { decideReason(btn, 'reject'); return; }
+    if (act === 'mode-calendar') { S.mode = 'calendar'; setUrl(); renderDash(); loadCalendar(); return; }
+    if (act === 'cal-prev') { S.cal.month = monthShift(S.cal.month, -1); loadCalendar(); return; }
+    if (act === 'cal-next') { S.cal.month = monthShift(S.cal.month, 1); loadCalendar(); return; }
+    if (act === 'cal-today') { S.cal.month = todayStr().slice(0, 7); loadCalendar(); return; }
+    if (act === 'cal-open') { S.sessionId = btn.getAttribute('data-sid'); S.mode = 'session'; setUrl(); loadView(); return; }
     if (act === 'mode-education') { S.mode = 'education'; setUrl(); renderDash(); if (S.edu.status === 'idle') loadEducations(); return; }
     if (act === 'edu-reload') { loadEducations(); return; }
     if (act === 'edu-rule') { showRuleSettings(btn.closest('tr').getAttribute('data-edu')); return; }
@@ -840,6 +868,63 @@
     });
   }
 
+  /* ---------- 캘린더 보기: 날짜마다 교육명과 출석, 지각, 결석, 사유결석 ---------- */
+  const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+  const CAL_NUMS = [['출석', 'ok'], ['지각', 'late'], ['결석', 'absent'], ['사유결석', 'excused']];
+  function monthShift(month, delta) {
+    const p = month.split('-').map(Number);
+    return new Date(Date.UTC(p[0], p[1] - 1 + delta, 1)).toISOString().slice(0, 7);
+  }
+
+  function calItem(s) {
+    const tag = s.status === 'scheduled' ? '<span class="cal-tag">예정</span>' : s.status === 'open' ? '<span class="cal-tag cal-tag--live">진행중</span>' : '';
+    const nums = s.status === 'scheduled' ? '' : `<span class="cal-nums">${CAL_NUMS.map((n) => `<span class="cal-num cal-num--${n[1]}"><span>${n[0]}</span><b>${s.counts[n[0]]}</b></span>`).join('')}</span>`;
+    return `<button class="cal-item" type="button" data-act="cal-open" data-sid="${esc(s.id)}" aria-label="${esc(s.educationId)} ${esc(s.date)} 열기"><span class="cal-edu">${esc(s.educationId)}${tag}</span>${nums}</button>`;
+  }
+
+  function renderCalendarScreen() {
+    const C = S.cal;
+    if (!C.month) {
+      const cur = S.sessions.find((s) => s.id === S.sessionId);
+      C.month = (cur ? cur.date : todayStr()).slice(0, 7);
+    }
+    const p = C.month.split('-').map(Number);
+    const first = new Date(Date.UTC(p[0], p[1] - 1, 1)).getUTCDay();
+    const days = new Date(Date.UTC(p[0], p[1], 0)).getUTCDate();
+    const by = {};
+    if (C.status === 'ready') C.data.sessions.forEach((s) => { (by[s.date] = by[s.date] || []).push(s); });
+    const today = todayStr();
+    let cells = '';
+    for (let i = 0; i < first; i++) cells += '<div class="cal-cell cal-cell--blank" aria-hidden="true"></div>';
+    for (let d = 1; d <= days; d++) {
+      const date = `${C.month}-${String(d).padStart(2, '0')}`;
+      const list = by[date] || [];
+      const wd = WEEKDAYS[(first + d - 1) % 7];
+      cells += `<div class="cal-cell${list.length ? ' has-items' : ''}${date === today ? ' is-today' : ''}"><div class="cal-date">${d}<span class="cal-wd"> (${wd})</span></div>${list.map(calItem).join('')}</div>`;
+    }
+    let note = '';
+    if (C.status === 'loading') note = '<div class="panel-body"><span class="skeleton" style="width:50%"></span></div>';
+    else if (C.status === 'error') note = `<div class="empty"><p>${esc(C.error)}</p><button class="btn" data-act="cal-today" type="button">다시 시도</button></div>`;
+    else if (C.status === 'ready' && !C.data.sessions.length) note = '<div class="panel-body"><span class="state-tag">이 달에는 회차가 없습니다.</span></div>';
+    app.innerHTML = `<div class="wrap">${renderModeSwitch()}
+      <section class="panel"><div class="panel-head"><h2>${p[0]}년 ${p[1]}월</h2>
+        <div class="tools"><button class="btn" data-act="cal-prev" type="button" aria-label="이전 달">‹ 이전 달</button><button class="btn" data-act="cal-today" type="button">이번 달</button><button class="btn" data-act="cal-next" type="button" aria-label="다음 달">다음 달 ›</button></div></div>
+        ${note}
+        <div class="cal" role="grid" aria-label="${p[0]}년 ${p[1]}월 교육 일정"><div class="cal-head" aria-hidden="true">${WEEKDAYS.map((w) => `<div>${w}</div>`).join('')}</div><div class="cal-grid">${cells}</div></div></section></div>`;
+  }
+
+  function loadCalendar() {
+    if (!S.cal.month) { const cur = S.sessions.find((s) => s.id === S.sessionId); S.cal.month = (cur ? cur.date : todayStr()).slice(0, 7); }
+    const month = S.cal.month;
+    S.cal.status = 'loading';
+    renderCalendarScreen();
+    return api('calendar', { month: month }).then((r) => {
+      if (S.cal.month !== month) return; // 그 사이 다른 달로 넘어갔다
+      S.cal = { month: month, status: r.ok ? 'ready' : 'error', data: r.ok ? r : null, error: r.ok ? '' : msg(r.reason) };
+      if (S.mode === 'calendar') renderCalendarScreen();
+    });
+  }
+
   /* ---------- 기간 보기: 지각, 결석 횟수 ---------- */
   const KINDS = ['지각+결석', '지각', '결석', '사유결석', '지각+결석+사유결석'];
   const kindCount = (p, kind) => kind.split('+').reduce((sum, k) => sum + (p[k] || 0), 0);
@@ -849,7 +934,7 @@
     const on = (m) => (S.mode === m ? ' is-on' : '');
     return `<div class="seg" role="group" aria-label="보기 방식">
       <button class="seg-btn${on('session')}" data-act="mode-session" type="button" aria-pressed="${S.mode === 'session'}">회차 보기</button>
-      <button class="seg-btn${on('period')}" data-act="mode-period" type="button" aria-pressed="${S.mode === 'period'}">기간 보기</button>${MODE === 'admin' ? `<button class="seg-btn${on('education')}" data-act="mode-education" type="button" aria-pressed="${S.mode === 'education'}">교육 보기</button>` : ''}</div>`;
+      <button class="seg-btn${on('period')}" data-act="mode-period" type="button" aria-pressed="${S.mode === 'period'}">기간 보기</button>${MODE === 'admin' ? `<button class="seg-btn${on('education')}" data-act="mode-education" type="button" aria-pressed="${S.mode === 'education'}">교육 보기</button>` : ''}<button class="seg-btn${on('calendar')}" data-act="mode-calendar" type="button" aria-pressed="${S.mode === 'calendar'}">캘린더 보기</button></div>`;
   }
 
   function periodList() {
