@@ -250,3 +250,5 @@ dialog h2 { font-size: var(--fs-4); margin-bottom: var(--s-3); }
   .cal-wd { display: inline; }
   .seg-btn { padding: 0 var(--s-2); white-space: nowrap; }
 }
+.btn.is-on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.panel-head h2 .muted { color: var(--ink-3); font-weight: 400; font-size: var(--fs-2); }

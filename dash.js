@@ -43,7 +43,7 @@
     sort: params.get('o') || '명단순',
     mode: ['period', 'education', 'calendar'].indexOf(params.get('m')) !== -1 ? params.get('m') : 'session',
     edu: { status: 'idle', data: null, error: '' },
-    cal: { month: '', status: 'idle', data: null, error: '' },
+    cal: { view: 'recent', month: '', status: 'idle', data: null, error: '' },
     thumbs: (() => { try { return localStorage.getItem('att-thumbs') !== '0'; } catch (err) { return true; } })(),
     period: { status: 'idle', data: null, error: '' },
     pf: { education: '', from: '', to: '', kind: '지각+결석', cmp: '이상', n: 1, order: '횟수순' },
@@ -704,10 +704,14 @@
     if (act === 'reason-photo') { const li = btn.closest('li'); showPhoto(li.getAttribute('data-rid'), li.getAttribute('data-name')); return; }
     if (act === 'reason-approve') { decideReason(btn, 'approve'); return; }
     if (act === 'reason-reject') { decideReason(btn, 'reject'); return; }
-    if (act === 'mode-calendar') { S.mode = 'calendar'; setUrl(); renderDash(); loadCalendar(); return; }
-    if (act === 'cal-prev') { S.cal.month = monthShift(S.cal.month, -1); loadCalendar(); return; }
-    if (act === 'cal-next') { S.cal.month = monthShift(S.cal.month, 1); loadCalendar(); return; }
-    if (act === 'cal-today') { S.cal.month = todayStr().slice(0, 7); loadCalendar(); return; }
+    if (act === 'mode-calendar') { S.mode = 'calendar'; S.cal.view = 'recent'; setUrl(); renderDash(); loadCalendar(); return; }
+    if (act === 'cal-recent') { S.cal.view = 'recent'; loadCalendar(); return; }
+    if (act === 'cal-retry') { loadCalendar(); return; }
+    if (act === 'cal-prev' || act === 'cal-next') {
+      const base = S.cal.view === 'recent' ? todayStr().slice(0, 7) : S.cal.month;
+      S.cal.view = 'month'; S.cal.month = monthShift(base, act === 'cal-prev' ? -1 : 1); loadCalendar(); return;
+    }
+    if (act === 'cal-today') { S.cal.view = 'month'; S.cal.month = todayStr().slice(0, 7); loadCalendar(); return; }
     if (act === 'cal-open') { S.sessionId = btn.getAttribute('data-sid'); S.mode = 'session'; setUrl(); loadView(); return; }
     if (act === 'mode-education') { S.mode = 'education'; setUrl(); renderDash(); if (S.edu.status === 'idle') loadEducations(); return; }
     if (act === 'edu-reload') { loadEducations(); return; }
@@ -869,11 +873,23 @@
   }
 
   /* ---------- 캘린더 보기: 날짜마다 교육명과 출석, 지각, 결석, 사유결석 ---------- */
+  // 기본은 최근 3주(이번 주와 앞의 2주, 일요일부터). 이전 달, 이번 달, 다음 달로 달별 보기도 할 수 있다.
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const CAL_NUMS = [['출석', 'ok'], ['지각', 'late'], ['결석', 'absent'], ['사유결석', 'excused']];
+  const DAY = 86400000;
+  const ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
   function monthShift(month, delta) {
     const p = month.split('-').map(Number);
     return new Date(Date.UTC(p[0], p[1] - 1 + delta, 1)).toISOString().slice(0, 7);
+  }
+  function recentStart() {
+    const t = Date.parse(todayStr() + 'T00:00:00Z');
+    return t - (new Date(t).getUTCDay() + 14) * DAY;
+  }
+  function calRange() {
+    if (S.cal.view === 'recent') { const st = recentStart(); return { from: ymd(st), to: ymd(st + 20 * DAY) }; }
+    const p = S.cal.month.split('-').map(Number);
+    return { from: S.cal.month + '-01', to: S.cal.month + '-' + String(new Date(Date.UTC(p[0], p[1], 0)).getUTCDate()).padStart(2, '0') };
   }
 
   function calItem(s) {
@@ -884,43 +900,53 @@
 
   function renderCalendarScreen() {
     const C = S.cal;
-    if (!C.month) {
-      const cur = S.sessions.find((s) => s.id === S.sessionId);
-      C.month = (cur ? cur.date : todayStr()).slice(0, 7);
-    }
-    const p = C.month.split('-').map(Number);
-    const first = new Date(Date.UTC(p[0], p[1] - 1, 1)).getUTCDay();
-    const days = new Date(Date.UTC(p[0], p[1], 0)).getUTCDate();
+    if (!C.month) C.month = todayStr().slice(0, 7);
+    const recent = C.view === 'recent';
     const by = {};
     if (C.status === 'ready') C.data.sessions.forEach((s) => { (by[s.date] = by[s.date] || []).push(s); });
     const today = todayStr();
-    let cells = '';
-    for (let i = 0; i < first; i++) cells += '<div class="cal-cell cal-cell--blank" aria-hidden="true"></div>';
-    for (let d = 1; d <= days; d++) {
-      const date = `${C.month}-${String(d).padStart(2, '0')}`;
+    const cell = (date) => {
       const list = by[date] || [];
-      const wd = WEEKDAYS[(first + d - 1) % 7];
-      cells += `<div class="cal-cell${list.length ? ' has-items' : ''}${date === today ? ' is-today' : ''}"><div class="cal-date">${d}<span class="cal-wd"> (${wd})</span></div>${list.map(calItem).join('')}</div>`;
+      const m = Number(date.slice(5, 7)), d = Number(date.slice(8, 10));
+      const wd = WEEKDAYS[new Date(date + 'T00:00:00Z').getUTCDay()];
+      return `<div class="cal-cell${list.length ? ' has-items' : ''}${date === today ? ' is-today' : ''}"><div class="cal-date">${recent ? `${m}.${d}` : d}<span class="cal-wd"> (${wd})</span></div>${list.map(calItem).join('')}</div>`;
+    };
+    let cells = '';
+    let title;
+    if (recent) {
+      const st = recentStart();
+      for (let i = 0; i < 21; i++) cells += cell(ymd(st + i * DAY));
+      const a = ymd(st).slice(5).replace('-', '.'), b = ymd(st + 20 * DAY).slice(5).replace('-', '.');
+      title = `최근 3주 <span class="muted">(${a} ~ ${b})</span>`;
+    } else {
+      const p = C.month.split('-').map(Number);
+      const first = new Date(Date.UTC(p[0], p[1] - 1, 1)).getUTCDay();
+      const days = new Date(Date.UTC(p[0], p[1], 0)).getUTCDate();
+      for (let i = 0; i < first; i++) cells += '<div class="cal-cell cal-cell--blank" aria-hidden="true"></div>';
+      for (let d = 1; d <= days; d++) cells += cell(`${C.month}-${String(d).padStart(2, '0')}`);
+      title = `${p[0]}년 ${p[1]}월`;
     }
     let note = '';
     if (C.status === 'loading') note = '<div class="panel-body"><span class="skeleton" style="width:50%"></span></div>';
-    else if (C.status === 'error') note = `<div class="empty"><p>${esc(C.error)}</p><button class="btn" data-act="cal-today" type="button">다시 시도</button></div>`;
-    else if (C.status === 'ready' && !C.data.sessions.length) note = '<div class="panel-body"><span class="state-tag">이 달에는 회차가 없습니다.</span></div>';
+    else if (C.status === 'error') note = `<div class="empty"><p>${esc(C.error)}</p><button class="btn" data-act="cal-retry" type="button">다시 시도</button></div>`;
+    else if (C.status === 'ready' && !C.data.sessions.length) note = `<div class="panel-body"><span class="state-tag">${recent ? '최근 3주' : '이 달'}에는 회차가 없습니다.</span></div>`;
+    const on = (v) => (recent === v ? ' is-on' : '');
     app.innerHTML = `<div class="wrap">${renderModeSwitch()}
-      <section class="panel"><div class="panel-head"><h2>${p[0]}년 ${p[1]}월</h2>
-        <div class="tools"><button class="btn" data-act="cal-prev" type="button" aria-label="이전 달">‹ 이전 달</button><button class="btn" data-act="cal-today" type="button">이번 달</button><button class="btn" data-act="cal-next" type="button" aria-label="다음 달">다음 달 ›</button></div></div>
+      <section class="panel"><div class="panel-head"><h2>${title}</h2>
+        <div class="tools"><button class="btn${on(true)}" data-act="cal-recent" type="button" aria-pressed="${recent}">최근 3주</button><button class="btn" data-act="cal-prev" type="button" aria-label="이전 달">‹ 이전 달</button><button class="btn" data-act="cal-today" type="button">이번 달</button><button class="btn" data-act="cal-next" type="button" aria-label="다음 달">다음 달 ›</button></div></div>
         ${note}
-        <div class="cal" role="grid" aria-label="${p[0]}년 ${p[1]}월 교육 일정"><div class="cal-head" aria-hidden="true">${WEEKDAYS.map((w) => `<div>${w}</div>`).join('')}</div><div class="cal-grid">${cells}</div></div></section></div>`;
+        <div class="cal" role="grid" aria-label="교육 일정"><div class="cal-head" aria-hidden="true">${WEEKDAYS.map((w) => `<div>${w}</div>`).join('')}</div><div class="cal-grid">${cells}</div></div></section></div>`;
   }
 
   function loadCalendar() {
-    if (!S.cal.month) { const cur = S.sessions.find((s) => s.id === S.sessionId); S.cal.month = (cur ? cur.date : todayStr()).slice(0, 7); }
-    const month = S.cal.month;
+    if (!S.cal.month) S.cal.month = todayStr().slice(0, 7);
+    const key = S.cal.view + '|' + S.cal.month;
+    const range = calRange();
     S.cal.status = 'loading';
     renderCalendarScreen();
-    return api('calendar', { month: month }).then((r) => {
-      if (S.cal.month !== month) return; // 그 사이 다른 달로 넘어갔다
-      S.cal = { month: month, status: r.ok ? 'ready' : 'error', data: r.ok ? r : null, error: r.ok ? '' : msg(r.reason) };
+    return api('calendar', range).then((r) => {
+      if (S.cal.view + '|' + S.cal.month !== key) return; // 그 사이 다른 보기로 넘어갔다
+      S.cal = { view: S.cal.view, month: S.cal.month, status: r.ok ? 'ready' : 'error', data: r.ok ? r : null, error: r.ok ? '' : msg(r.reason) };
       if (S.mode === 'calendar') renderCalendarScreen();
     });
   }
