@@ -44,6 +44,7 @@
   var app = document.getElementById('app');
   var picked = null;
   var photo = ''; // 촬영한 사진(JPEG data URL)
+  var thumb = ''; // 목록에 바로 보일 작은 사진
   var stream = null;
   var MAX_SIDE = 1024;
 
@@ -94,7 +95,7 @@
     var list = D.roster.filter(function (p) { return groupOf(p) === region; }).sort(byName);
     app.innerHTML = head() + '<button class="back" id="back">← 지역 다시 고르기</button><p>내 <b>이름</b>을 눌러 주세요.</p><div class="grid">' + list.map(function (p) { return '<button data-id="' + esc(p.id) + '">' + esc(p.name) + '</button>'; }).join('') + '</div>';
     document.getElementById('back').onclick = showRegions;
-    app.querySelectorAll('[data-id]').forEach(function (b) { b.onclick = function () { picked = list.filter(function (p) { return String(p.id) === b.getAttribute('data-id'); })[0]; photo = ''; showForm(''); }; });
+    app.querySelectorAll('[data-id]').forEach(function (b) { b.onclick = function () { picked = list.filter(function (p) { return String(p.id) === b.getAttribute('data-id'); })[0]; photo = ''; thumb = ''; showForm(''); }; });
   }
 
   var GUIDE = '<div class="guide"><b>사진 안내</b><ul>' +
@@ -117,7 +118,7 @@
     var cam = document.getElementById('cam');
     if (cam) cam.onclick = startCamera;
     var retake = document.getElementById('retake');
-    if (retake) retake.onclick = function () { photo = ''; startCamera(); };
+    if (retake) retake.onclick = function () { photo = ''; thumb = ''; startCamera(); };
     document.getElementById('send').onclick = send;
   }
 
@@ -149,6 +150,12 @@
     c.height = Math.round(h * scale);
     c.getContext('2d').drawImage(vid, 0, 0, c.width, c.height);
     photo = c.toDataURL('image/jpeg', 0.72);
+    var ts = Math.min(1, 200 / Math.max(c.width, c.height));
+    var tc = document.createElement('canvas');
+    tc.width = Math.max(1, Math.round(c.width * ts));
+    tc.height = Math.max(1, Math.round(c.height * ts));
+    tc.getContext('2d').drawImage(c, 0, 0, tc.width, tc.height);
+    thumb = tc.toDataURL('image/jpeg', 0.6);
     showForm('', document.getElementById('why').value || reasonText);
   }
 
@@ -162,10 +169,11 @@
     btn.disabled = true;
     btn.textContent = '제출 중…';
     call(function () {
-      return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'reason', token: TOKEN, personId: picked.id, reason: why, photo: photo, consent: true }) }).then(function (r) { return r.json(); });
+      return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'reason', token: TOKEN, personId: picked.id, reason: why, photo: photo, thumb: thumb, consent: true }) }).then(function (r) { return r.json(); });
     }).then(function (r) {
       if (!r.ok) { showForm(ERR[r.reason] || ERR.error, why); return; }
       photo = '';
+      thumb = '';
       var t = r.at ? '<small>' + esc(timeOf(r.at)) + ' 제출로 기록되었습니다.</small>' : '';
       var late = r.late ? '<div class="msg late"><b>정시(' + esc(r.lateAfter) + ') 이후에 제출하여 지각으로 처리됩니다.</b></div>' : '';
       app.innerHTML = head() + '<div class="msg">' + esc(picked.name) + '님 사유가 제출되었습니다.<br>교육부 담당자가 확인합니다.' + t + '</div>' + late;

@@ -550,13 +550,17 @@
   /* ---------- 사진 썸네일 ---------- */
   const photoCache = new Map(); // 접수 번호 → 사진을 가져오는 약속(한 번만 요청)
   let photoRunning = 0;
+  let photoTimer = 0;
   const photoQueue = [];
 
+  // 요청 한 번에 사진 4장까지 묶어서 가져온다(요청마다 드는 기본 시간을 나눠 쓴다).
   function pumpPhotos() {
     while (photoRunning < 2 && photoQueue.length) {
-      const job = photoQueue.shift();
+      const jobs = photoQueue.splice(0, 4);
       photoRunning++;
-      api('photo', { id: job.id }).then((r) => { job.done(r); }).finally(() => { photoRunning--; pumpPhotos(); });
+      api('photos', { ids: jobs.map((j) => j.id) }).then((r) => {
+        jobs.forEach((j) => j.done(r.ok && r.photos[j.id] ? { ok: true, photo: r.photos[j.id] } : { ok: false, reason: r.ok ? 'not-found' : r.reason }));
+      }).finally(() => { photoRunning--; pumpPhotos(); });
     }
   }
 
@@ -564,7 +568,7 @@
     if (!photoCache.has(id)) {
       photoCache.set(id, new Promise((resolve) => {
         photoQueue.push({ id: id, done: (r) => { if (!r.ok) photoCache.delete(id); resolve(r); } });
-        pumpPhotos();
+        if (!photoTimer) photoTimer = setTimeout(() => { photoTimer = 0; pumpPhotos(); }, 40); // 잠깐 모아서 한 번에 요청한다
       }));
     }
     return photoCache.get(id);
@@ -825,7 +829,7 @@
     const items = list.map((r) => {
       const chip = `<span class="chip chip--${r.state === '승인' ? 'ok' : r.state === '반려' ? 'absent' : 'pending'}">${esc(r.state)}</span>`;
       const late = r.late ? '<span class="chip chip--late">정시 이후 제출</span>' : '';
-      const thumb = S.thumbs && r.hasPhoto ? `<button class="thumb" data-act="reason-photo" data-thumb="${esc(r.id)}" type="button" aria-label="${esc(r.name)}님 사진 크게 보기"><span class="skeleton"></span></button>` : '';
+      const thumb = S.thumbs && r.hasPhoto ? `<button class="thumb" data-act="reason-photo"${r.thumb ? '' : ` data-thumb="${esc(r.id)}"`} type="button" aria-label="${esc(r.name)}님 사진 크게 보기">${r.thumb ? `<img src="${esc(r.thumb)}" alt="">` : '<span class="skeleton"></span>'}</button>` : '';
       const acts = `<div class="acts">${r.hasPhoto ? (S.thumbs ? '' : '<button class="btn btn--small" data-act="reason-photo" type="button">사진 보기</button>') : '<span class="muted">사진 없음</span>'}${r.state === '대기' ? '<button class="btn btn--small btn--primary" data-act="reason-approve" type="button">승인</button><button class="btn btn--small btn--quiet" data-act="reason-reject" type="button">반려</button>' : ''}</div>`;
       return `<li data-rid="${esc(r.id || '')}" data-name="${esc(r.name)}"><div class="who-line">${r.state === '대기' ? `<input type="checkbox" class="pick-box pick-reason" value="${esc(r.id)}" aria-label="${esc(r.name)} 선택">` : ''}<b>${esc(r.name)}</b>${r.removed ? '<span class="tag-removed">(퇴소자)</span>' : ''}<span class="muted">${esc(r.role || '')}</span><span class="muted">${esc(groupOf(r))}</span>${chip}${late}<span class="muted">${fmtTime(r.at)} 제출</span></div><div class="reason-body">${thumb}<div class="memo">${esc(r.reason)}</div></div>${acts}</li>`;
     }).join('');
