@@ -16,6 +16,7 @@
   button.link { border: 0; background: none; color: #2457f5; margin-top: 16px; width: 100%; }
   input, textarea, select { font: inherit; width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid #cfd4dc; border-radius: 10px; margin: 6px 0; }
   .msg { padding: 24px 8px; text-align: center; font-size: 18px; }
+  .wait { margin-top: 16px; text-align: center; }
   .msg.late { color: #9a3412; }
   .mine-title { font-size: 17px; margin: 8px 0; }
   .mine-sum { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
@@ -55,25 +56,40 @@
   }
   function wait(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
 
-  // 서버가 바쁘거나(busy/error) 네트워크가 불안정하면 약 25초 동안 간격을 늘려가며 다시 시도한다.
-  function call(fn, tries) {
+  // 서버가 바쁘거나(busy/error) 네트워크가 불안정하면 약 90초 동안 간격을 늘려가며 다시 시도한다.
+  // 여러 사람이 같은 순간에 다시 보내지 않도록 대기 시간을 조금씩 다르게 한다.
+  function call(fn, tries, until) {
     tries = tries || 0;
+    until = until || Date.now() + 90000;
     function again() {
-      if (tries >= 7) return Promise.reject(new Error('retries exhausted'));
-      return wait(Math.min(4000, 700 * Math.pow(1.7, tries)) + Math.random() * 500).then(function () { return call(fn, tries + 1); });
+      if (Date.now() >= until) return Promise.reject(new Error('retries exhausted'));
+      showWaiting();
+      return wait(Math.min(8000, 700 * Math.pow(1.7, tries)) + Math.random() * 1500).then(function () { return call(fn, tries + 1, until); });
     }
     return fn()
       .then(function (r) { return (!r.ok && (r.reason === 'busy' || r.reason === 'error')) ? again() : r; })
       .catch(function () { return again(); });
   }
+  function showWaiting() {
+    if (document.getElementById('waiting')) return;
+    app.insertAdjacentHTML('beforeend', '<div class="sub wait" id="waiting">접속하는 분이 많아 순서를 기다리고 있습니다. 화면을 닫지 말고 잠시만 기다려 주세요.</div>');
+  }
+  function hideWaiting() { var w = document.getElementById('waiting'); if (w) w.remove(); }
+  // 서버에서 한 요청이 몇 분씩 멈추는 일이 있어, 30초 안에 답이 없으면 끊고 다시 보낸다.
+  function request(url, opts) {
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, 30000) : null;
+    if (ctl) opts.signal = ctl.signal;
+    return fetch(url, opts).then(function (r) { return r.json(); }).finally(function () { clearTimeout(timer); });
+  }
   function post(payload) {
     return call(function () {
-      return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) }).then(function (r) { return r.json(); });
-    });
+      return request(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) });
+    }).finally(hideWaiting);
   }
   function load() {
     return call(function () {
-      return fetch(API + '?format=json&t=' + encodeURIComponent(TOKEN)).then(function (r) { return r.json(); });
+      return request(API + '?format=json&t=' + encodeURIComponent(TOKEN), {});
     });
   }
 
@@ -103,6 +119,8 @@
     document.getElementById('no').onclick = function () { showNames(groupOf(picked)); };
     document.getElementById('ok').onclick = function () {
       this.disabled = true;
+      this.textContent = '접수 중…';
+      document.getElementById('no').hidden = true; // 보내는 중에는 다른 화면으로 가지 않는다
       post({ action: 'attend', token: TOKEN, personId: picked.id }).then(function (r) {
         if (r.ok) { app.innerHTML = head() + doneMsg(picked.name, r); addMineButton(picked, r); }
         else if (r.reason === 'closed') app.innerHTML = head() + '<div class="msg">출석이 마감되었습니다.</div>';
