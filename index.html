@@ -58,13 +58,13 @@
 
   // 서버가 바쁘거나(busy/error) 네트워크가 불안정하면 약 90초 동안 간격을 늘려가며 다시 시도한다.
   // 여러 사람이 같은 순간에 다시 보내지 않도록 대기 시간을 조금씩 다르게 한다.
-  function call(fn, tries, until) {
+  function call(fn, quiet, tries, until) {
     tries = tries || 0;
     until = until || Date.now() + 90000;
     function again() {
       if (Date.now() >= until) return Promise.reject(new Error('retries exhausted'));
-      showWaiting();
-      return wait(Math.min(8000, 700 * Math.pow(1.7, tries)) + Math.random() * 1500).then(function () { return call(fn, tries + 1, until); });
+      if (!quiet) showWaiting();
+      return wait(Math.min(8000, 700 * Math.pow(1.7, tries)) + Math.random() * 1500).then(function () { return call(fn, quiet, tries + 1, until); });
     }
     return fn()
       .then(function (r) { return (!r.ok && (r.reason === 'busy' || r.reason === 'error')) ? again() : r; })
@@ -72,7 +72,7 @@
   }
   function showWaiting() {
     if (document.getElementById('waiting')) return;
-    app.insertAdjacentHTML('beforeend', '<div class="sub wait" id="waiting">접속하는 분이 많아 순서를 기다리고 있습니다. 화면을 닫지 말고 잠시만 기다려 주세요.</div>');
+    app.insertAdjacentHTML('beforeend', '<div class="sub wait" id="waiting">불러오는 중입니다. 화면을 닫지 말고 잠시만 기다려 주세요.</div>');
   }
   function hideWaiting() { var w = document.getElementById('waiting'); if (w) w.remove(); }
   // 서버에서 한 요청이 몇 분씩 멈추는 일이 있어, 30초 안에 답이 없으면 끊고 다시 보낸다.
@@ -82,10 +82,12 @@
     if (ctl) opts.signal = ctl.signal;
     return fetch(url, opts).then(function (r) { return r.json(); }).finally(function () { clearTimeout(timer); });
   }
-  function post(payload) {
+  // payload 가 함수면 보낼 때마다 새로 만든다(누른 뒤 흐른 시간을 담기 위해).
+  function post(payload, quiet) {
     return call(function () {
-      return request(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) });
-    }).finally(hideWaiting);
+      var body = typeof payload === 'function' ? payload() : payload;
+      return request(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+    }, quiet).finally(hideWaiting);
   }
   function load() {
     return call(function () {
@@ -118,15 +120,38 @@
     app.innerHTML = head() + '<div class="msg"><b>' + esc(picked.name) + '</b>님 맞나요?<br><span class="sub">' + esc(groupOf(picked)) + '</span></div><button class="primary" id="ok">확인</button><button class="link" id="no">아니에요</button>';
     document.getElementById('no').onclick = function () { showNames(groupOf(picked)); };
     document.getElementById('ok').onclick = function () {
-      this.disabled = true;
-      this.textContent = '접수 중…';
-      document.getElementById('no').hidden = true; // 보내는 중에는 다른 화면으로 가지 않는다
-      post({ action: 'attend', token: TOKEN, personId: picked.id }).then(function (r) {
-        if (r.ok) { app.innerHTML = head() + doneMsg(picked.name, r); addMineButton(picked, r); }
-        else if (r.reason === 'closed') app.innerHTML = head() + '<div class="msg">출석이 마감되었습니다.</div>';
-        else app.innerHTML = head() + '<div class="msg">처리하지 못했습니다. 운영진에게 알려 주세요.</div>';
-      }).catch(function () { app.innerHTML = head() + '<div class="msg">연결이 불안정합니다. 잠시 후 다시 시도해 주세요.</div><button class="primary" onclick="showRegions()">처음으로</button>'; });
+      var p = { id: picked.id, name: picked.name, at: Date.now() };
+      savePending(p);
+      sendAttend(p);
     };
+  }
+
+  /* ---------- 누른 즉시 접수 화면, 서버 전송은 뒤에서 ---------- */
+  // 서버 등록이 끝날 때까지 휴대폰에 남겨 두고, 화면을 다시 열면 이어서 보낸다.
+  var PENDING = 'att-pending:' + TOKEN;
+  function savePending(p) { try { localStorage.setItem(PENDING, JSON.stringify(p)); } catch (e) { /* 저장을 못 해도 보내기는 한다 */ } }
+  function clearPending() { try { localStorage.removeItem(PENDING); } catch (e) { /* 무시 */ } }
+  function loadPending() {
+    try {
+      var p = JSON.parse(localStorage.getItem(PENDING));
+      return p && p.id && Date.now() - p.at < 6 * 3600 * 1000 ? p : null;
+    } catch (e) { return null; }
+  }
+  function hhmm(ms) { var d = new Date(ms); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+
+  function sendAttend(p) {
+    var at = hhmm(p.at);
+    app.innerHTML = head() + '<div class="msg"><b>' + esc(p.name) + '</b>님, ' + at + ' 접수했습니다.<small>서버에 등록하는 중입니다. 완료 표시가 뜰 때까지 화면을 켜 두세요.</small></div>';
+    post(function () { return { action: 'attend', token: TOKEN, personId: p.id, elapsedMs: Date.now() - p.at }; }, true).then(function (r) {
+      clearPending();
+      if (r.ok) { app.innerHTML = head() + doneMsg(p.name, r); addMineButton(p, r); }
+      else if (r.reason === 'closed') app.innerHTML = head() + '<div class="msg">출석이 마감되어 등록하지 못했습니다.<small>' + esc(p.name) + '님이 ' + at + '에 누른 것을 운영진에게 알려 주세요.</small></div>';
+      else app.innerHTML = head() + '<div class="msg">처리하지 못했습니다. 운영진에게 알려 주세요.</div>';
+    }).catch(function () {
+      app.innerHTML = head() + '<div class="msg late"><b>' + esc(p.name) + '</b>님, 아직 등록되지 않았습니다.<small>아래 단추를 눌러 다시 보내 주세요. 화면을 닫았다면 QR 을 다시 찍으면 이어서 보냅니다.</small></div><button class="primary" id="resend">다시 보내기</button><button class="link" id="other">다른 이름으로 출석하기</button>';
+      document.getElementById('resend').onclick = function () { sendAttend(p); };
+      document.getElementById('other').onclick = function () { clearPending(); showRegions(); };
+    });
   }
 
 
@@ -186,7 +211,8 @@
     load().then(function (r) {
       if (!r.ok) { app.innerHTML = '<div class="msg">잘못된 QR 입니다.</div>'; return; }
       D = r;
-      showRegions();
+      var p = loadPending();
+      if (p) sendAttend(p); else showRegions();
     }).catch(function () { app.innerHTML = '<div class="msg">연결이 불안정합니다. 잠시 후 다시 열어 주세요.</div>'; });
   }
 </script>
